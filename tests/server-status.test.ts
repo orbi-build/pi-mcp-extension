@@ -136,6 +136,19 @@ describe("status formatting", () => {
     assert.equal(formatStatusError(new Error("boom")), "Connection failed; use mcp_connect to retry");
   });
 
+  it("reports lock contention instead of the generic authorization hint", () => {
+    // WHY: AuthLockError extends AuthRequiredError, so a missing lock check reports a
+    // server another Pi process is authorizing as one that needs interactive credentials.
+    assert.equal(
+      formatStatusError(new AuthLockError("srv")),
+      "Another Pi process is authorizing this server; retry after it finishes",
+    );
+    assert.equal(
+      formatStatusError(new AuthRequiredError("srv")),
+      "Authorization required: use mcp_connect in an interactive Pi session",
+    );
+  });
+
   it("classifies failures into the three troubleshooting paths", () => {
     assert.equal(classifyFailure(null), undefined);
     assert.equal(classifyFailure(new AuthRequiredError("srv")), "auth-required");

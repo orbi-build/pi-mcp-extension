@@ -6,7 +6,7 @@ import {
   startupAuthNowOption,
   startupAuthLaterOption,
 } from "../src/startup-auth.js";
-import { McpError, AuthCancelledError } from "../src/errors.js";
+import { McpError, AuthCancelledError, AuthLockError } from "../src/errors.js";
 import { AuthRequiredError } from "../src/oauth-provider.js";
 import { createMockContext } from "./helpers/mock-extension.js";
 import type { ServerManager, ManagedServer } from "../src/server-manager.js";
@@ -95,6 +95,10 @@ function makeFakeManager(options: FakeManagerOptions = {}): {
       }
       const s = servers.get(name);
       if (s) (s as { state: string }).state = "stopped";
+    },
+    recordAuthLockError: (name: string, error: unknown) => {
+      const s = servers.get(name);
+      if (s && error instanceof AuthLockError) (s as { lastError: unknown }).lastError = error;
     },
     shutdownAll: async () => {
       shutdownAllCalled = true;
