@@ -347,7 +347,7 @@ Recent output:
 - When the project is untrusted, `Source` never says `project` and a `Project config: not loaded (<path>)` line explains why `mcp.json` in the workspace is not in effect.
 - `Tools` compares discovered tools with the ones Pi has active; a server can be `ready` with `0/N active` when another extension restricts tools, and a server whose `exposure` / `toolExposure` keeps some tools deferred, codemode-only, or hidden adds `(N configured direct)` so a deliberate `0/N` is not read as a failure.
 - `OAuth` appears only for servers with an `auth` config: `credentials stored`, `authorization may be required`, or `corrupt state file backed up (re-auth required)` (the corrupt file is backed up and the view still renders; `mcp_status` reports `"not configured"` when `auth` is unset).
-- A failed server adds one `Hint:` line: `/mcp:auth <name>` (plus `--reset` when stored credentials expired) for a missing/expired authorization, waiting for another Pi process holding the auth lock, or `PI_MCP_DEBUG=1 pi` plus the issue tracker for a connection failure.
+- A failed server adds one `Hint:` line: `run /mcp:auth <name>` (plus `--reset` when stored credentials expired) for a missing/expired authorization, `another Pi process is authorizing <name>; retry once it finishes` while another Pi process holds the auth lock, or `run with PI_MCP_DEBUG=1 pi` plus the issue tracker for a connection failure.
 
 ### OAuth startup, headless/SSH, and concurrency behavior
 
