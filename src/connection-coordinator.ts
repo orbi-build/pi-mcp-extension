@@ -556,9 +556,9 @@ export class ConnectionCoordinator {
     params: InteractiveAuthParams,
     entry: ConnectAttemptEntry,
   ): Promise<void> {
-    const { serverName, ctx, controller, reset } = params;
+    const { serverName, ctx, controller } = params;
     this._ensureActive(controller.signal, serverName);
-    await this.deps.authorize(serverName, ctx, controller.signal, reset);
+    await this._authorizeServer(params);
     this._ensureActive(controller.signal, serverName);
     entry.phase = "connection";
     try {
@@ -572,6 +572,22 @@ export class ConnectionCoordinator {
       }
       throw err;
     }
+  }
+
+  /**
+   * Run the interactive authorize turn, recording lock contention on the server so
+   * `/mcp <name>` and `mcp_status` report the other Pi process that holds the lock
+   * instead of a stale authorization hint (or, after `--reset` cleared it, nothing).
+   */
+  private async _authorizeServer(params: InteractiveAuthParams): Promise<void> {
+    const { serverName, ctx, controller, reset } = params;
+    // WHY: authorize() runs outside ServerManager's connect attempt, so its errors
+    // never reach `lastError` on their own; a held lock is the one case where that
+    // loss changes what the user is told to do.
+    await this.deps.authorize(serverName, ctx, controller.signal, reset).catch((err: unknown) => {
+      this.deps.manager.recordAuthLockError(serverName, err);
+      throw err;
+    });
   }
 
   private async _startAndGuardAbort(
