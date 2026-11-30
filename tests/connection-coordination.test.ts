@@ -19,8 +19,10 @@ import { ServerManager } from "../src/server-manager.js";
 import { ToolBridge, type PiExtensionAPI } from "../src/tool-bridge.js";
 import { AuthRequiredError, McpOAuthProvider, acquireAuthLock, getAuthStatus, resetAuth } from "../src/oauth-provider.js";
 import { ConnectionCoordinator } from "../src/connection-coordinator.js";
-import { McpError, AuthCancelledError } from "../src/errors.js";
+import { McpError, AuthCancelledError, AuthLockError } from "../src/errors.js";
 import { setDiagnosticUi } from "../src/debug-log.js";
+import { collectServerStatus, formatServerDetail, toStatusRow } from "../src/server-status.js";
+import { withExtensionServers } from "../src/server-provenance.js";
 import type { McpConfig } from "../src/config.js";
 
 const mockServer = join(dirname(fileURLToPath(import.meta.url)), "mock-server.ts");
@@ -34,6 +36,28 @@ function gate() {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => { release = resolve; });
   return { promise, release };
+}
+
+/** `/mcp <name>` detail text and `mcp_status` row error for one server, as both render them. */
+async function readRemoteStatus(
+  manager: ServerManager,
+  name: string,
+): Promise<{ detail: string; error: string | undefined }> {
+  const server = manager.getServer(name);
+  assert.ok(server);
+  const snapshot = await collectServerStatus({
+    server,
+    tools: { discovered: 0, active: 0, expected: 0 },
+    source: undefined,
+    readAuthStatus: async () => null,
+  });
+  return {
+    detail: formatServerDetail(
+      snapshot,
+      withExtensionServers({ origins: {}, projectConfigPath: "", projectConfigIncluded: false }, []),
+    ),
+    error: toStatusRow(snapshot).error,
+  };
 }
 
 function makeBridgeApi(
@@ -1566,4 +1590,92 @@ it("should perform full teardown on session_start config reload or config load f
   }
 });
 
+it("records a lock contention AuthLockError on lastError so /mcp and mcp_status name the other Pi process authorizing (upstream #356)", async () => {
+  const { createServer } = await import("node:http");
+  const dir = await mkdtemp(join(tmpdir(), "pi-mcp-auth-lock-status-"));
+  const authDir = join(dir, "auth");
+  let base = "";
+
+  // WHY: every connect needs authorization (401 + OAuth metadata), so the coordinator
+  // reaches the interactive authorize turn where another Pi process holds the lock.
+  const listener = createServer((req, res) => {
+    if (req.url?.startsWith("/.well-known/oauth-protected-resource")) {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ resource: `${base}/mcp`, authorization_servers: [base] }));
+      return;
+    }
+    if (req.url === "/.well-known/oauth-authorization-server") {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          issuer: base,
+          authorization_endpoint: `${base}/authorize`,
+          token_endpoint: `${base}/token`,
+          response_types_supported: ["code"],
+          grant_types_supported: ["authorization_code", "refresh_token"],
+          code_challenge_methods_supported: ["S256"],
+        }),
+      );
+      return;
+    }
+    res.writeHead(401, { "WWW-Authenticate": "Bearer" });
+    res.end("Unauthorized");
+  });
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const address = listener.address();
+  assert.ok(address && typeof address === "object");
+  base = `http://127.0.0.1:${address.port}`;
+
+  const lockConfig: McpConfig = {
+    settings: { toolPrefix: "mcp", requestTimeoutMs: 2000, maxRetries: 0 },
+    mcpServers: {
+      remote: {
+        args: [],
+        lifecycle: "lazy",
+        transport: "streamable-http",
+        url: `${base}/mcp`,
+        auth: { type: "oauth", clientId: "lock-client" },
+      },
+    },
+  };
+  const manager = new ServerManager(lockConfig, authDir);
+  const coordinator = new ConnectionCoordinator({
+    manager,
+    bridge: { deactivateServer: () => {}, removeServer: () => {} } as unknown as ToolBridge,
+    getConfig: () => lockConfig,
+    authorize: async (serverName: string) => {
+      throw new AuthLockError(serverName);
+    },
+    stopCallbackServer: async () => {},
+  });
+  const ctx = createMockContext({ cwd: dir, hasUI: true });
+
+  try {
+    for (const reset of [false, true]) {
+      // --reset stops the server first, which clears lastError: the lock failure must
+      // still be recorded, or /mcp <name> renders neither Last error nor Hint.
+      await assert.rejects(coordinator.connect("remote", ctx, { reset }), AuthLockError);
+      assert.ok(
+        manager.getServer("remote")?.lastError instanceof AuthLockError,
+        `lastError must be the AuthLockError (reset=${reset})`,
+      );
+      const status = await readRemoteStatus(manager, "remote");
+      assert.match(status.detail, /Last error: /);
+      assert.match(
+        status.detail,
+        /Hint: another Pi process is authorizing remote; retry once it finishes/,
+      );
+      assert.equal(status.detail.includes("/mcp:auth remote"), false);
+      assert.equal(
+        status.error,
+        "Another Pi process is authorizing this server; retry after it finishes",
+      );
+    }
+  } finally {
+    await manager.shutdownAll();
+    listener.closeAllConnections();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 

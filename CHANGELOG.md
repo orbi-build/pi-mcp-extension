@@ -6,6 +6,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Authorization lock contention is now visible in the status surfaces (#356). When `/mcp:auth <name>`, `/mcp:auth <name> --reset`, or `mcp_connect("<name>")` fails because another Pi process holds the authorization lock, the `AuthLockError` is recorded on the server's `lastError`, so `/mcp <name>` prints `Hint: another Pi process is authorizing <name>; retry once it finishes` instead of the stale `/mcp:auth` hint (and instead of no `Last error`/`Hint` line at all after `--reset`), and `mcp_status` reports the lock contention instead of `Authorization required: use mcp_connect in an interactive Pi session`.
+
 ## [1.16.8] - 2026-11-28
 
 ### Fixed

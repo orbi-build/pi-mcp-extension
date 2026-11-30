@@ -15,7 +15,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { AuthCancelledError, AuthRequiredError, McpError } from "./errors.js";
+import { AuthCancelledError, AuthLockError, AuthRequiredError, McpError } from "./errors.js";
 import type { McpConfig, ServerConfig, Settings } from "./config.js";
 import { getAuthStatus, invalidateStoredTokens, resetAuth } from "./oauth-status.js";
 import {
@@ -233,6 +233,18 @@ export class ServerManager {
 
   getServerStatus(name: string): ManagedServer | undefined {
     return this.servers.get(name);
+  }
+
+  /**
+   * Record an authorization lock failure raised by the interactive authorize turn,
+   * which runs outside this manager's connect attempt. Only `AuthLockError` is kept
+   * (a cancellation or config error leaves `lastError` alone), and only on a stopped
+   * server: a ready or starting server owns its own `lastError` lifecycle.
+   */
+  recordAuthLockError(name: string, error: unknown): void {
+    const server = this.servers.get(name);
+    if (!(error instanceof AuthLockError) || !server || server.state !== "stopped") return;
+    server.lastError = error;
   }
 
   getAllServers(): ManagedServer[] {
